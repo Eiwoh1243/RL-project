@@ -1,4 +1,6 @@
 
 .venv/
 __pycache__/
+buffers/
+models/
 #activate the venv by .\.venv\Scripts\Activate.ps1
