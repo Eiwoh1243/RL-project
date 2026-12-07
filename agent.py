@@ -3,7 +3,7 @@ from torch import nn
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
 import numpy as np
-from quoridor_env.quoridor_sim.quoridor_env import QuoridorEnv
+from quoridor_sim.quoridor_env import QuoridorEnv
 from visual import draw_board
 import copy
 import random
@@ -28,24 +28,15 @@ class Agent(nn.Module):
     def __init__(self,turn):
         super().__init__()
         self.turn = turn
-        self.cnnh = nn.Sequential(
-            nn.Conv2d(1,16,kernel_size=2,stride=1,padding=0),
+        self.cnn = nn.Sequential(
+            nn.Conv2d(6,32,kernel_size=3,stride=1,padding=1),
             nn.ReLU(),
-            nn.Conv2d(16,16,kernel_size=2,stride=1,padding=0),
+            nn.Conv2d(32,16,kernel_size=2,stride=1,padding=0),
             nn.ReLU(),
-            nn.MaxPool2d(kernel_size=2),
-            nn.Flatten(),
-        )
-        self.cnnv = nn.Sequential(
-            nn.Conv2d(1,16,kernel_size=2,stride=1,padding=0),
-            nn.ReLU(),
-            nn.Conv2d(16,16,kernel_size=2,stride=1,padding=0),
-            nn.ReLU(),
-            nn.MaxPool2d(kernel_size=2),
             nn.Flatten(),
         )
         self.action0 = nn.Sequential(
-            nn.Linear(294,256),
+            nn.Linear(1024,256),
             nn.ReLU(),
             nn.Linear(256,256),
             nn.ReLU(),
@@ -65,11 +56,9 @@ class Agent(nn.Module):
         )
 
     def forward(self, Estate: torch.Tensor) -> torch.Tensor:
-        splt = torch.split(Estate,81)
-        hwalls,vwalls,rest = splt[0].reshape((-1,1,9,9)),splt[1].reshape((-1,1,9,9)),splt[2].reshape((-1,6))
-        h_res, v_res, rest = self.cnnh(hwalls), self.cnnv(vwalls), rest
-        X = torch.cat((h_res,v_res,rest),dim=1)
-        return self.action1(self.action0(X))
+        features = self.cnn(Estate)
+        action = self.action0(features)
+        return self.action1(action)
 
 class ReplayBuffer:
     def __init__(self, capacity=100000):
@@ -90,10 +79,10 @@ class ReplayBuffer:
         states, actions, rewards, next_states, dones = zip(*batch)
 
         return (
-            torch.stack(states).permute((1,0)),
+            torch.stack(states),
             torch.stack(actions).squeeze(),
             torch.stack(rewards),
-            torch.stack(next_states).permute((1,0)),
+            torch.stack(next_states),
             torch.stack(dones),
         )
 
@@ -123,14 +112,16 @@ def models_equal(model1, model2):
 
     return True
 
-def encode(state: dict) -> torch.Tensor:
+def encode(state: dict, starting_walls: int = 10) -> torch.Tensor:
+    board = torch.zeros((6,9,9), dtype=torch.float32)
     """
     Encodes the state dict, provided by `env.game.get_state() -> state: dict`, into a torch tensor as input for the models
 
     Args:
         state (dict): State of the environment
+        starting_walls (int): Number of walls each player starts with
     Returns:
-        torch.Tensor: Of size 243
+        torch.Tensor: Of shape (6, 9, 9), representing the encoded state
     """
 
     hwalls = [
@@ -158,21 +149,20 @@ def encode(state: dict) -> torch.Tensor:
         [0,0,0,0,0,0,0,0,0],
     ]
     for (y,x) in state["horiz_walls"]:
-        hwalls[x][y] = 1
-        hwalls[x][y+1] = 1
-    for (x,y) in state["vert_walls"]:
-        vwalls[x][y] = 1
-        vwalls[x][y+1] = 1
+        board[0,x,y] = 1.0
+        board[0,x,y+1] = 1.0
 
-    Estate = torch.cat(
-        (
-            torch.Tensor(hwalls).reshape((-1,)),
-            torch.Tensor(vwalls).reshape((-1,)),
-            torch.Tensor(state["positions"]).reshape((-1,)),
-            torch.Tensor(state["walls_remaining"]),
-        ),
-        dim=0)
-    return Estate
+    for (x,y) in state["vert_walls"]:
+        board[1,x,y] = 1.0
+        board[1,x,y+1] = 1.0
+
+    for player, (x,y) in enumerate(state["positions"]):
+        board[2+player,x,y] = 1.0
+
+    for player, walls in enumerate(state["walls_remaining"]):
+        board[4 + player].fill_(walls / starting_walls)
+
+    return board
 
 def distance(player: int) -> int:
     """
@@ -246,12 +236,12 @@ def action_selection(model: Agent, epsilon=0.7, check=False) -> int:
         Estate = encode(env.game.get_state())
         if check:
             with torch.no_grad():
-                ret = model(Estate)
+                ret = model(Estate.unsqueeze(0))
                 print(ret)
                 print(ret.max() - ret.min())
             return torch.argmax(ret)
         else:
-            action = torch.argmax(model(Estate))
+            action = torch.argmax(model(Estate.unsqueeze(0)))
             return int(action)
     else:
         legact = random.choice(env.game.legal_moves())
@@ -593,7 +583,7 @@ def action_selection(model: Agent) -> torch.Tensor:
         torch.Tensor: Tensor of actions, sorted from least probable to most probable, according to the model's return
     """
     Estate = encode(env.game.get_state())
-    actions = torch.argsort(model(Estate))
+    actions = torch.argsort(model(Estate.unsqueeze(0)))
     return actions
 
 ## Main
