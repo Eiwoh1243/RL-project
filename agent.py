@@ -5,6 +5,7 @@ from tqdm.auto import tqdm
 import numpy as np
 from quoridor_sim.quoridor_env import QuoridorEnv
 from visual import draw_board
+from visual2 import QuoridorVisualizer
 import copy
 import random
 from collections import deque
@@ -12,13 +13,18 @@ from pathlib import Path
 import json
 import pickle
 import time
+import matplotlib.pyplot as plt
+from new_env_board import NewBoard
 
 ## ---- Constants ---- ##
 # Free to change
 invalid_reward,valid_reward = -2.5,0.5
 win_reward,lose_reward = 20,-20
-
+def update_new_walls(env):
+    newboard = NewBoard(env.game.board_size)
+    env.game.board = newboard
 env = QuoridorEnv()
+update_new_walls(env)
 env.reset()
 state = env.game.get_state()
 
@@ -232,7 +238,7 @@ def action_selection(model: Agent, epsilon=0.7, check=False) -> int:
         int: The action selected
     """
 
-    if np.random.rand() > 0.7 or check:
+    if np.random.rand() > epsilon or check:
         Estate = encode(env.game.get_state())
         if check:
             with torch.no_grad():
@@ -283,6 +289,9 @@ def perform(turn: int, action: int, replay: ReplayBuffer) -> None:
             parsed = ("wall",x,y,"h")
 
     state = env.game.get_state()
+    print(parsed)
+    if parsed in env.game.legal_moves():
+        print("Legal move")
     try:
         env.game.step(parsed)
         new_state = env.game.get_state()
@@ -423,7 +432,7 @@ def training(arep: ReplayBuffer=None, brep: ReplayBuffer=None, save_model: bool=
     print(times)
     
     if save_model:
-        save_models()
+        save_models(ac,bc)
     
     return ac,bc
 
@@ -438,7 +447,7 @@ def pre_buffer():
     env.reset()
     selected = 0
     print("Pre_Buffer:")
-    for i in tqdm(range(50)):
+    for i in tqdm(range(10)):
         print(f"Episode {i}")
         for _ in tqdm(range(1000)):
             perform(0,(selected % 243),arep)
@@ -486,7 +495,7 @@ def load_buffer() -> (ReplayBuffer, ReplayBuffer):
 
 # -------------------------------------------------------------- Saving and Loading Models -------------------------------------------------------------- #
 
-def save_models():
+def save_models(ac,bc):
     """
     Saves the (global) models `ac` and `bc` into `/models`
     """
@@ -528,13 +537,13 @@ def load_models(names=("ac_0","bc_0")) -> (Agent, Agent):
 # -------------------------------------------------------------- Training -------------------------------------------------------------- #
 
 ## Leave commented, used to create the initial replay buffer (to accelerate learning)
-#pre_buffer()
+# pre_buffer()
 
-""" arep,brep = load_buffer()
-ac,bc = training() """
+# arep,brep = load_buffer()
+# ac,bc = training() 
 
 # Leave un-comment for Testing to work
-#exit(0)
+# exit(0)
 
 # -------------------------------------------------------------- Testing Functions -------------------------------------------------------------- #
 
@@ -550,28 +559,44 @@ def perform(turn: int, actions: torch.Tensor, index: int=-1):
         actions (torch.Tensor): Tensor of actions sorted after `torch.argsort()` is applied
         index: Index for obtaining the specified action
     """
-
-    action = actions[0][index]
-    if action < 81:
-        ## Move
-        x = int(action // 9)
-        y = int(action % 9)
-        parsed = ("move",x,y)
-    else:
-        temp = action - 81
-        if temp < 81:
-            x = int(temp // 9)
-            y = int(temp % 9)
-            parsed = ("wall",x,y,"v")
+    legal = set(env.game.legal_moves())
+    for i in range(-1,-244,-1):
+        # print(i)
+        action = actions[0][i]
+        if action < 81:
+            ## Move
+            x = int(action // 9)
+            y = int(action % 9)
+            parsed = ("move",x,y)
         else:
-            temp -= 81
-            x = int(temp // 9)
-            y = int(temp % 9)
-            parsed = ("wall",x,y,"h")
-    try:
-        env.game.step(parsed)
-    except ValueError:
-        perform(turn,actions,index-1)
+            temp = action - 81
+            if temp < 81:
+                x = int(temp // 9)
+                y = int(temp % 9)
+                parsed = ("wall",x,y,"v")
+            else:
+                temp -= 81
+                x = int(temp // 9)
+                y = int(temp % 9)
+                parsed = ("wall",x,y,"h")
+        # print(parsed)
+        # print(env.game.legal_moves())
+        if parsed in legal:
+
+            if parsed[0] == "wall":
+                if env.game._would_block_all_paths((parsed[1],parsed[2]),parsed[3]):
+                    print("Would block all paths")
+                    continue
+            print(parsed)
+            # print(legal)
+            if parsed in env.game.legal_moves():
+                print("Legal move")
+            else:
+                print("Illegal move")
+            env.game.step(parsed)
+
+            break
+        
 
 def action_selection(model: Agent) -> torch.Tensor:
     """
@@ -595,26 +620,37 @@ def play_game(ac: Agent, bc: Agent):
         ac (Agent): Model `ac`
         bc (Agent): Model `bc`
     """
-
-    for iter in range(30):
+    visualizer = QuoridorVisualizer()
+    for iter in range(13):
         actions = action_selection(ac)
         perform(ac.turn, actions)
-
+        visualizer.update(env.game.get_state())
+        # print("Positions:", state["positions"])
+        # print("Horizontal walls:", state["horiz_walls"])
+        # print("Vertical walls:", state["vert_walls"])
+        # print("Legal moves:", env.game.legal_moves())
+        
         if env.game.get_state()["winner"] != None:
             break
+        time.sleep(0.5)
 
         actions = action_selection(bc)
         perform(bc.turn, actions)
+        visualizer.update(env.game.get_state())
+        # print("Positions:", state["positions"])
+        # print("Horizontal walls:", state["horiz_walls"])
+        # print("Vertical walls:", state["vert_walls"])
+        # print("Legal moves:", env.game.legal_moves())
 
         if env.game.get_state()["winner"] != None:
             break
-
-        draw_board(env.game.get_state())
         time.sleep(0.5)
+    plt.ioff()
+    plt.show()
 
 # -------------------------------------------------------------- Testing -------------------------------------------------------------- #
 
 # Un-comment to load, and test the models
-""" ac,bc = load_models()
-play_game(ac,bc) """
+ac,bc = load_models()
+play_game(ac,bc) 
 
