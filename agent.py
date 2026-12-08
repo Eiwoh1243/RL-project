@@ -1,6 +1,5 @@
 import torch
 from torch import nn
-from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
 import numpy as np
 from quoridor_env.quoridor_sim.quoridor_env import QuoridorEnv
@@ -9,7 +8,6 @@ import copy
 import random
 from collections import deque
 from pathlib import Path
-import json
 import pickle
 import time
 
