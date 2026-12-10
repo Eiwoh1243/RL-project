@@ -50,11 +50,11 @@ def decode(encoded_state):
 ############################################################################################################################################################
 
 
-def training(agent_1, agent_2, env, num_games=1000, num_episodes=1000, replay_1=None, replay_2=None, update_freq=100):
+def training(agent_1, agent_2, env, num_episodes=1000, num_iterations=1000, replay_1=None, replay_2=None, update_freq=100):
     env.reset()
-    for game in range(1, num_games + 1):
-        for episode in range(1, num_episodes + 1):
-            if episode % update_freq == 0:
+    for episode in range(1, num_episodes + 1):
+        for iteration in range(1, num_iterations + 1):
+            if iteration % update_freq == 0:
                 train_step(agent_1, replay_1)
                 train_step(agent_2, replay_2)
 
@@ -70,10 +70,10 @@ def training(agent_1, agent_2, env, num_games=1000, num_episodes=1000, replay_1=
             if env.game.get_state()["winner"] != None:
                 break
 
-def testing(agent_1, agent_2, env, num_games=1000, num_episodes=1000):
+def testing(agent_1, agent_2, env, num_episodes=1000, num_iterations=1000):
     env.reset()
-    for game in range(1, num_games + 1):
-        for episode in range(1, num_episodes + 1):
+    for episode in range(1, num_episodes + 1):
+        for iteration in range(1, num_iterations + 1):
             action_tensor = action_selection(agent_1, env)
             action_execution(action_tensor, env)
 

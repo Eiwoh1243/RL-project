@@ -4,3 +4,5 @@ __pycache__/
 buffers/
 models/
 #activate the venv by .\.venv\Scripts\Activate.ps1
+
+quoridor_env/

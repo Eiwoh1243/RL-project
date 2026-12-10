@@ -38,3 +38,20 @@
 > **All Test** code are to be written with `def` functions, named something similar like `test_<task to test>`.
 >
 > As for **Coverage**, it **Isn't Required** to have 100% coverage (and tbh I'm unsure whether a coverage report would be required, like from our previous modules). So, though it is preferable, it won't be mandated or anything.
+
+<br><br>
+
+# **Commit and Pushing Commands (with Automated Testing)**
+> Again, make sure that all your code is written, committed, and pushed, onto an INDEPENDENT branch from the MAIN branch. Merges will be conducted with Pull Requests as mentioned, unless it isn't required.
+>
+> **Stage All Changes (Modified and Untracked/New)**:
+>> `git add .`
+>
+> **To Commit (Local Repo) All Staged Changes, with Automated Testing On**:
+>> `git commit -m "<message>"`
+>
+> **To Commit (Local Repo) All Staged Changes, without Automated Testing Preventing It**:
+>> `git commit --no-verify -m "<message>"`
+>
+> **To Push (Remote/Global Repo)**:
+>> `git push`
