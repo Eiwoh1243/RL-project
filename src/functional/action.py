@@ -17,10 +17,10 @@ import time
 import matplotlib.pyplot as plt
 from new_env_board import NewBoard
 
-def action_sel(agent_model,state,epli) -> None: # change None to actual type
+def action_sel(agent_model,state,epsilon) -> None: # change None to actual type
     legal = state.game.legal_moves()
     
-    if np.random.rand() < epli:
+    if np.random.rand() < epsilon:
         # Random action
         action = random.choice(legal)
         return action
