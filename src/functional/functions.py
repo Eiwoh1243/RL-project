@@ -1,5 +1,4 @@
 # ... Other Imported Libraries
-
 ############################################################################################################################################################
 
 def action_selection(agent, env):
@@ -44,8 +43,37 @@ def encode(state: dict, starting_walls: int = 10) -> torch.Tensor:
 
     return board
 
-def decode(encoded_state):
-    return NotImplementedError
+
+def decode(env, q_values: list):
+    """
+    Args:
+        env (QuoridorEnv) : board environment
+        q_values (torch.Tensor) : (1, 209) shape tensor model output corresponding to Q values for each possible action
+    Returns:
+        action : tuple of top action can be performed with env.game.step(action)
+    """
+    try:
+        q_values = q_values.squeeze(0).tolist()
+    except Exception as err:
+        print(f"Error in decoding: {err}")
+
+    legal = env.game.legal_moves()
+
+    all_moves = [('move', i, j) for i in range(0, 9) for j in range(0, 9)]
+    all_vwalls = [('wall', i, j, 'v') for i in range(0, 8) for j in range(0, 8)]
+    all_hwalls = [('wall', i, j, 'h') for i in range(0, 8) for j in range(0, 8)]
+    all_actions = all_moves + all_vwalls + all_hwalls
+
+    action_value = sorted(zip(q_values, all_actions), reverse=True)
+    legal_action_value = [av for av in action_value if av[1] in legal]
+    action = legal_action_value[0][1]
+
+    return action
+
+# from quoridor_sim.quoridor_env import QuoridorEnv
+# import torch
+# env = QuoridorEnv()
+# a = decode(env, torch.Tensor([n for n in range(1, 210)]).reshape(1, 209))
 
 ############################################################################################################################################################
 
