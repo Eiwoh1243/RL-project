@@ -1,3 +1,5 @@
+import math
+
 import torch
 from torch import nn
 from tqdm.auto import tqdm
@@ -21,19 +23,40 @@ update_new_walls(env)
 env.reset()
 state = env.game.get_state()
 
-class RainbowDQNAgent(nn.Module): # Add Duelling DQN 
+
+class NoiseLayer(nn.Linear): # add noise layer for Noisy DQN
+    def __init__(self, in_features, out_features,sigma_init=0.017):
+        super(NoiseLayer, self).__init__(in_features, out_features)
+        self.sigma_weight = nn.Parameter(torch.full((out_features, in_features), sigma_init )) 
+        self.reset_parameters()
+
+    def reset_parameters(self):
+        std =math.sqrt( 3 / math.sqrt(self.in_features))
+        self.weight.data.uniform_(-std, std)
+
+    def forward(self, input):
+
+        if self.training:
+
+            epsilon = torch.randn_like(self.sigma_weight)
+            weight = self.weight + self.sigma_weight * epsilon
+        else:
+            weight = self.weight
+        return nn.functional.linear(input, weight, self.bias)
+        
+class RainbowDQNAgent_Network(nn.Module): # Add Duelling DQN 
     def __init__(self, state_size, action_size):
-        super(RainbowDQNAgent, self).__init__()
+        super(RainbowDQNAgent_Network, self).__init__()
         self.fc1 = nn.Linear(state_size, 256)
         self.fc2 = nn.Linear(256, 256)
-        self.adv = nn.Linear(256, action_size)
-        self.val = nn.Linear(256, 1)
+        self.adv = NoiseLayer(256, action_size)                 # noisy  dqn
+        self.val = NoiseLayer(256, 1)
 
     def forward(self, x):
         x = torch.relu(self.fc1(x))
         x = torch.relu(self.fc2(x))
-        adv_act = torch.relu(self.adv(x))
-        val_act = torch.relu(self.val(x))
+        adv_act = self.adv(x)
+        val_act = self.val(x)
         adv_mean = torch.mean(adv_act, dim=1, keepdim=True)
         out = val_act + adv_act - adv_mean
         return out
@@ -96,7 +119,7 @@ class ReplayBuffer:
     def __len__(self):
         return len(self.buffer)
 
-def action_selection(agent_model, state, epsilon: float=0.8) -> tuple: # change None to actual type
+def action_selection(agent_model, state, epsilon: float=0) -> tuple: # add noise layer cahnge eplision 0 
     """
     Returns the action, either randomly or from the agent model, based on the epsilon-greedy policy.
 
@@ -228,14 +251,14 @@ def training(agent_1, agent_2, env, num_episodes: int=1000, num_iterations: int=
         env.reset()
         previous = [None, None]
         # explore a lot at first, less later
-        epsilon = max(eps_end, eps_start - (eps_start - eps_end) * episode / num_episodes)
-
+        # epsilon = max(eps_end, eps_start - (eps_start - eps_end) * episode / num_episodes) 
+        # noisy dqn no need epsilon
         for turn in range(2 * num_iterations):
             p = turn % 2
             if previous[p] is not None:
                 store_transition(replays[p], *previous[p], env)
 
-            action = action_selection(agents[p], env, epsilon)
+            action = action_selection(agents[p], env, 0)
             previous[p] = action_execution(env, action)
             winner = env.game.get_state()["winner"]
 
@@ -302,8 +325,8 @@ def save_models(ac,bc):
 state_size = 6 * 9 * 9
 action_size = 243
 
-agent_1 = RainbowDQNAgent(state_size, action_size)
-agent_2 = RainbowDQNAgent(state_size, action_size)
+agent_1 = RainbowDQNAgent_Network(state_size, action_size)
+agent_2 = RainbowDQNAgent_Network(state_size, action_size)
 
 training(
     agent_1,
