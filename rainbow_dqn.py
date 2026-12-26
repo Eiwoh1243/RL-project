@@ -24,10 +24,10 @@ state = env.game.get_state()
 class RainbowDQNAgent(nn.Module):
     def __init__(self, state_size, action_size):
         super(RainbowDQNAgent, self).__init__()
-        self.fc1 = nn.Linear(state_size, 24)
-        self.fc2 = nn.Linear(24, 24)
-        self.fc3 = nn.Linear(24, action_size)
-        
+        self.fc1 = nn.Linear(state_size, 256)
+        self.fc2 = nn.Linear(256, 256)
+        self.fc3 = nn.Linear(256, action_size)
+
     def forward(self, x):
         x = torch.relu(self.fc1(x))
         x = torch.relu(self.fc2(x))
@@ -230,14 +230,13 @@ def train_step(Main, target, replay, optimizer, batch_size=64, gamma=0.99):
         1, actions.unsqueeze(1)
     ).squeeze(1)
 
-    with torch.no_grad():
-        next_q = target(next_states)
-        next_q = next_q.masked_fill(
-        ~next_masks, float("-inf")
-    )
-        next_q_masked = next_q.max(dim=1)[0]
+    with torch.no_grad():               #Added Double DQN 
+        next_q = Main(next_states)
+        next_q = next_q.masked_fill(~next_masks, float("-inf"))
+        Main_q_masked = next_q.argmax(dim=1)
+        next_q_masked = target(next_states).gather(1, Main_q_masked.unsqueeze(1)).squeeze(1)
         # finished games have no legal moves: -inf * 0 would give NaN
-        next_q_masked = next_q_masked.masked_fill(dones.bool(), 0.0)
+        # next_q_masked = next_q_masked.masked_fill(dones.bool(), 0.0)
         target_q = rewards + gamma * next_q_masked * (1 - dones)
 
     loss = ((current_q - target_q) ** 2).mean()
@@ -263,20 +262,20 @@ def save_models(ac,bc):
     MODEL_FILE_PATH = MODEL_DIR / MODEL_FILE_NAME
     torch.save(obj=bc,f=MODEL_FILE_PATH)
 
-# state_size = 6 * 9 * 9
-# action_size = 243
+state_size = 6 * 9 * 9
+action_size = 243
 
-# agent_1 = RainbowDQNAgent(state_size, action_size)
-# agent_2 = RainbowDQNAgent(state_size, action_size)
+agent_1 = RainbowDQNAgent(state_size, action_size)
+agent_2 = RainbowDQNAgent(state_size, action_size)
 
-# training(
-#     agent_1,
-#     agent_2,
-#     env,
-#     num_episodes=600,
-#     num_iterations=200,
-#     update_freq=100
-# )
+training(
+    agent_1,
+    agent_2,
+    env,
+    num_episodes=10,
+    num_iterations=200,
+    update_freq=100
+)
 def watch(agent_1, agent_2, env, delay: float=0.5, max_turns: int=200, epsilon: float=0.05):
     """
     Plays one game between the two agents and draws every move.
