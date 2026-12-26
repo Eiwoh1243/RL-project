@@ -39,13 +39,45 @@ class RainbowDQNAgent(nn.Module): # Add Duelling DQN
         return out
 
 class ReplayBuffer:
-    def __init__(self, capacity=100000):
+    def __init__(self, capacity=100000,n_step=3,gamma=0.99):        #Add n-step DQn
         self.buffer = deque(maxlen=capacity)
+        self.n_step_buffer = deque(maxlen=n_step)
+        self.n_step = n_step
+        self.gamma = gamma  
+
+    def _get_n_step_info(self):
+        _,_,reward, next_state, done, next_mask = self.n_step_buffer[-1]
+
+        for step in reversed(list(self.n_step_buffer)[:-1]):
+            s,a,r, n_s, d, n_m = step
+            reward = r + self.gamma * reward * (1 - d)
+            if d:
+                next_state, done, next_mask = n_s, d, n_m
+            else:
+                next_state, done, next_mask = next_state, done, next_mask
+
+        return reward, next_state, done, next_mask
 
     def push(self, state, action, reward, next_state, done, next_mask):
-        self.buffer.append(
-            (state, action, reward, next_state, done, next_mask)
-        )
+
+        self.n_step_buffer.append((state, action, reward, next_state, done, next_mask))
+
+        if len(self.n_step_buffer) == self.n_step:
+            n_step_reward, n_step_next_state, n_step_done, n_step_next_mask = self._get_n_step_info()
+            begin_state, begin_action, _, _, _, _ = self.n_step_buffer[0]
+            self.buffer.append(
+                (begin_state, begin_action, n_step_reward, n_step_next_state, n_step_done, n_step_next_mask)
+            )
+
+        if done:
+            while len(self.n_step_buffer) > 1:
+                self.n_step_buffer.popleft()
+                n_step_reward, n_step_next_state, n_step_done, n_step_next_mask = self._get_n_step_info()
+                begin_state, begin_action, _, _, _, _ = self.n_step_buffer[0]
+                self.buffer.append(
+                    (begin_state, begin_action, n_step_reward, n_step_next_state, n_step_done, n_step_next_mask)
+                )
+                self.n_step_buffer.clear()  
 
     def sample(self, batch_size: int):
         batch = random.sample(self.buffer, batch_size)
@@ -184,10 +216,10 @@ def encode(state: dict, starting_walls: int = 10) -> torch.Tensor:
 
 def training(agent_1, agent_2, env, num_episodes: int=1000, num_iterations: int=1000,
              replay_1=None, replay_2=None, update_freq: int=100,
-             eps_start: float=1.0, eps_end: float=0.05):
+             eps_start: float=1.0, eps_end: float=0.05, n_steps: int=3):
     agents = [agent_1, agent_2]
-    replays = [replay_1 if replay_1 is not None else ReplayBuffer(),
-               replay_2 if replay_2 is not None else ReplayBuffer()]
+    replays = [replay_1 if replay_1 is not None else ReplayBuffer(n_step=n_steps, gamma=0.99),
+               replay_2 if replay_2 is not None else ReplayBuffer(n_step=n_steps, gamma=0.99)]
     targets = [copy.deepcopy(a) for a in agents]
     optimizers = [torch.optim.Adam(a.parameters(), lr=1e-3) for a in agents]
     steps = [0, 0]
@@ -214,7 +246,7 @@ def training(agent_1, agent_2, env, num_episodes: int=1000, num_iterations: int=
                         store_transition(replays[i], *previous[i], env,
                                          reward=1.0 if i == winner else -1.0, done=True)
 
-            if train_step(agents[p], targets[p], replays[p], optimizers[p]) is not None:
+            if train_step(agents[p], targets[p], replays[p], optimizers[p], n_steps) is not None:
                 steps[p] += 1
                 if steps[p] % update_freq == 0:
                     targets[p].load_state_dict(agents[p].state_dict())
@@ -223,7 +255,7 @@ def training(agent_1, agent_2, env, num_episodes: int=1000, num_iterations: int=
                 break
     save_models(agent_1, agent_2)
 
-def train_step(Main, target, replay, optimizer, batch_size=64, gamma=0.99):
+def train_step(Main, target, replay, optimizer, n_steps, batch_size=64, gamma=0.99):
 
     if len(replay) < batch_size:
         return None
@@ -242,7 +274,7 @@ def train_step(Main, target, replay, optimizer, batch_size=64, gamma=0.99):
         next_q_masked = target(next_states).gather(1, Main_q_masked.unsqueeze(1)).squeeze(1)
         # finished games have no legal moves: -inf * 0 would give NaN
         # next_q_masked = next_q_masked.masked_fill(dones.bool(), 0.0)
-        target_q = rewards + gamma * next_q_masked * (1 - dones)
+        target_q = rewards + (gamma**n_steps) * next_q_masked * (1 - dones)         #n-step dqn
 
     loss = ((current_q - target_q) ** 2).mean()
 
