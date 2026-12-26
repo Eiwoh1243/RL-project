@@ -21,17 +21,22 @@ update_new_walls(env)
 env.reset()
 state = env.game.get_state()
 
-class RainbowDQNAgent(nn.Module):
+class RainbowDQNAgent(nn.Module): # Add Duelling DQN 
     def __init__(self, state_size, action_size):
         super(RainbowDQNAgent, self).__init__()
         self.fc1 = nn.Linear(state_size, 256)
         self.fc2 = nn.Linear(256, 256)
-        self.fc3 = nn.Linear(256, action_size)
+        self.adv = nn.Linear(256, action_size)
+        self.val = nn.Linear(256, 1)
 
     def forward(self, x):
         x = torch.relu(self.fc1(x))
         x = torch.relu(self.fc2(x))
-        return self.fc3(x)
+        adv_act = torch.relu(self.adv(x))
+        val_act = torch.relu(self.val(x))
+        adv_mean = torch.mean(adv_act, dim=1, keepdim=True)
+        out = val_act + adv_act - adv_mean
+        return out
 
 class ReplayBuffer:
     def __init__(self, capacity=100000):
