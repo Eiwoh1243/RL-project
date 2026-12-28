@@ -1,4 +1,5 @@
 import math
+from turtle import done
 
 import torch
 from torch import nn
@@ -14,6 +15,8 @@ import pickle
 import time
 import matplotlib.pyplot as plt
 from new_env_board import NewBoard
+import ctypes
+ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
 # set up env
 def update_new_walls(env):
     newboard = NewBoard(env.game.board_size)
@@ -33,6 +36,7 @@ class NoiseLayer(nn.Linear): # add noise layer for Noisy DQN
     def reset_parameters(self):
         std =math.sqrt( 3 / math.sqrt(self.in_features))
         self.weight.data.uniform_(-std, std)
+        self.bias.data.zero_()
 
     def forward(self, input):
 
@@ -81,26 +85,21 @@ class ReplayBuffer:
 
         return reward, next_state, done, next_mask
 
+    
     def push(self, state, action, reward, next_state, done, next_mask):
 
         self.n_step_buffer.append((state, action, reward, next_state, done, next_mask))
+        def store():
+            reward, ns, d, nm = self._get_n_step_info()
+            s, a = self.n_step_buffer[0][:2]
+            self.buffer.append((s, a, reward, ns, d, nm))
+            self.n_step_buffer.popleft()
 
         if len(self.n_step_buffer) == self.n_step:
-            n_step_reward, n_step_next_state, n_step_done, n_step_next_mask = self._get_n_step_info()
-            begin_state, begin_action, _, _, _, _ = self.n_step_buffer[0]
-            self.buffer.append(
-                (begin_state, begin_action, n_step_reward, n_step_next_state, n_step_done, n_step_next_mask)
-            )
-
+            store()
         if done:
-            while len(self.n_step_buffer) > 1:
-                self.n_step_buffer.popleft()
-                n_step_reward, n_step_next_state, n_step_done, n_step_next_mask = self._get_n_step_info()
-                begin_state, begin_action, _, _, _, _ = self.n_step_buffer[0]
-                self.buffer.append(
-                    (begin_state, begin_action, n_step_reward, n_step_next_state, n_step_done, n_step_next_mask)
-                )
-                self.n_step_buffer.clear()  
+            while self.n_step_buffer:
+                store() 
 
     def sample(self, batch_size: int):
         batch = random.sample(self.buffer, batch_size)
@@ -165,12 +164,13 @@ def action_execution(env, action): # replay
     """
     # encode BEFORE stepping: get_state() returns live lists that step() mutates
     state = encode(env.game.get_state())
+    dist_before = diff_distance(env.current_player) 
     #legal = state.game.legal_moves()
     env.game.step(action)
 
-    return state, encode_action(action) # change to what the replay need 
+    return state, encode_action(action), dist_before # change to what the replay need 
 
-def store_transition(replay, state, action, env,
+def store_transition(replay, state, action, dist_before,env,
                      reward=0.0, done=False):
     next_state = encode(env.game.get_state())
     next_mask = torch.zeros(243, dtype=torch.bool)
@@ -178,11 +178,16 @@ def store_transition(replay, state, action, env,
     if not done:
         for move in env.game.legal_moves():
             next_mask[encode_action(move)] = True
+    if done:
+        distance_reward = 0
+    else:
+        distance_reward = diff_distance(env.current_player)
+    combine_reward = reward + distance_reward-dist_before
 
     replay.push(
         state,
         torch.tensor(action, dtype=torch.long),
-        torch.tensor(reward, dtype=torch.float32),
+        torch.tensor(combine_reward, dtype=torch.float32),
         next_state,
         torch.tensor(done, dtype=torch.float32),
         next_mask
@@ -237,6 +242,66 @@ def encode(state: dict, starting_walls: int = 10) -> torch.Tensor:
 
     return board
 
+def distance(player: int) -> int:
+    """
+    Calculates the distance of `player` to the `_check_win_condition` of the game environment
+
+    Args:
+        player (int): The integer associated with the given player
+    Returns:
+        int: Distance to the nearest win position
+    """
+
+    ## Copied and modified from env.game._can_reach_goal()
+    board = env.game.board
+        
+    start = env.game.positions[player]
+    queue = deque([start])
+    visited = {start}
+    distance = -1
+    
+    while queue:
+        old_queue = copy.deepcopy(queue)
+        new_queue = deque([])
+        while old_queue:
+            x, y = old_queue.popleft()
+            
+            # Check if current position satisfies win condition
+            if env.game._check_win_position(player, (x, y)):
+                return distance
+                
+            # Explore all adjacent positions
+            for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+                nx, ny = x + dx, y + dy
+                
+                # Check bounds
+                if not (0 <= nx < env.game.board_size and 0 <= ny < env.game.board_size):
+                    continue
+                    
+                # Check if already visited
+                if (nx, ny) in visited:
+                    continue
+                    
+                # Check for wall blocking
+                if board.wall_blocks((x, y), (nx, ny)):
+                    continue
+                    
+                # Check if position is occupied (simple check)
+                # if (nx, ny) in env.game.positions:
+                #     continue
+                    
+                visited.add((nx, ny))
+                new_queue.append((nx, ny))
+
+        distance += 1
+        queue = copy.deepcopy(new_queue)
+    
+    return
+def diff_distance(player: int) -> int:
+    distance_player = distance(player)
+    distance_opp = distance(1 - player)
+    return (distance_opp - distance_player)/20
+
 def training(agent_1, agent_2, env, num_episodes: int=1000, num_iterations: int=1000,
              replay_1=None, replay_2=None, update_freq: int=100,
              eps_start: float=1.0, eps_end: float=0.05, n_steps: int=3):
@@ -244,11 +309,14 @@ def training(agent_1, agent_2, env, num_episodes: int=1000, num_iterations: int=
     replays = [replay_1 if replay_1 is not None else ReplayBuffer(n_step=n_steps, gamma=0.99),
                replay_2 if replay_2 is not None else ReplayBuffer(n_step=n_steps, gamma=0.99)]
     targets = [copy.deepcopy(a) for a in agents]
-    optimizers = [torch.optim.Adam(a.parameters(), lr=1e-3) for a in agents]
+    optimizers = [torch.optim.Adam(a.parameters(), lr=1e-4) for a in agents] # change lr to 1e-4 for noisy dqn
     steps = [0, 0]
 
     for episode in tqdm(range(1, num_episodes + 1)):
         env.reset()
+        for r in replays:           
+            r.n_step_buffer.clear()
+
         previous = [None, None]
         # explore a lot at first, less later
         # epsilon = max(eps_end, eps_start - (eps_start - eps_end) * episode / num_episodes) 
@@ -277,6 +345,8 @@ def training(agent_1, agent_2, env, num_episodes: int=1000, num_iterations: int=
             if winner is not None:
                 break
     save_models(agent_1, agent_2)
+
+
 
 def train_step(Main, target, replay, optimizer, n_steps, batch_size=64, gamma=0.99):
 
@@ -334,9 +404,10 @@ training(
     env,
     num_episodes=10,
     num_iterations=200,
-    update_freq=100
+    update_freq=100,
+    n_steps=3
 )
-def watch(agent_1, agent_2, env, delay: float=0.5, max_turns: int=200, epsilon: float=0.05):
+def watch(agent_1, agent_2, env, delay: float=0.5, max_turns: int=200, epsilon: float=0.0):
     """
     Plays one game between the two agents and draws every move.
     """
