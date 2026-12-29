@@ -518,7 +518,7 @@ def save_models(ac,bc):
     MODEL_FILE_PATH = MODEL_DIR / MODEL_FILE_NAME
     torch.save(obj=bc,f=MODEL_FILE_PATH)
 
-def load_models(names=("ac_0","bc_0")) -> (Agent, Agent):
+def load_models(names=("ac_0","bc_0")):
     """
     Loads the models `ac` and `bc` from `/models`
 
@@ -660,6 +660,6 @@ def play_game(ac: Agent, bc: Agent):
 # -------------------------------------------------------------- Testing -------------------------------------------------------------- #
 
 # Un-comment to load, and test the models
-ac,bc = load_models()
-play_game(ac,bc) 
+# ac,bc = load_models()
+# play_game(ac,bc) 
 

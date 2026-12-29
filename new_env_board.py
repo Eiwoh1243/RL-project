@@ -4,6 +4,20 @@ from typing import Tuple
 
 class NewBoard(Board):
     def is_valid_wall(self, x: int, y: int, orientation: str) -> bool:
+        if not self._fits(x, y, orientation):
+            return False
+        # a horizontal and a vertical wall can't cross at the same point
+        other = self.vert_walls if orientation == "h" else self.horiz_walls
+        return not other[x, y]
+    
+    def clone(self):
+        # keep the copy a NewBoard, so the path check uses 2-square walls
+        board = type(self)(self.size)
+        board.horiz_walls = self.horiz_walls.copy()
+        board.vert_walls = self.vert_walls.copy()
+        return board
+        
+    def _fits(self, x: int, y: int, orientation: str) -> bool:
         if orientation not in ["h", "v"]:
             return False
 
